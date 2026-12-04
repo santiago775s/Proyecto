@@ -114,20 +114,30 @@ indica, el permiso correspondiente al rol.
 | `DELETE /rutas/:id` | Eliminar una ruta. | JWT + `rutas:administrar` |
 | `PUT /rutas/:id/paradas` | Reemplazar las paradas ordenadas de una ruta. | JWT + `rutas:administrar` |
 | `POST /rutas/:id/recompensa` | Crear la recompensa de una ruta. | JWT + `rutas:administrar` |
-| `POST /rutas/:rutaId/recorridos` | Iniciar un recorrido demo de una ruta. | Sin guard explícito; sujeto al límite global |
+| `POST /rutas/:rutaId/recorridos` | Iniciar un recorrido en una ruta. | JWT + `recorridos:propios` |
 | `GET /recorridos/me` | Listar los recorridos propios. | JWT + `recorridos:propios` |
 | `GET /recorridos/:id` | Consultar un recorrido propio. | JWT + `recorridos:propios` |
-| `POST /recorridos/:id/sellos` | Sellar la siguiente parada en el flujo demo. | Sin guard explícito; sujeto a límite de solicitudes |
+| `POST /recorridos/:id/sellos` | Sellar la siguiente parada en el orden establecido. | JWT + `recorridos:propios` |
 | `GET /recompensas/me` | Listar las recompensas propias. | JWT + `recorridos:propios` |
 | `PATCH /recompensas/:id/entregar` | Canjear una recompensa autorizada. | JWT + `recompensas:canjear` |
 | `GET /locales/me/recompensas/pendientes` | Listar recompensas pendientes del local. | JWT + `recompensas:canjear` |
 | `GET /locales/me/estadisticas` | Consultar estadísticas del local asignado. | JWT + `estadisticas:propias` |
 | `PATCH /usuarios/:id/rol` | Asignar rol y local a un usuario. | JWT + `usuarios:roles` |
 
-Los endpoints de inicio de recorrido demo y sellado no tienen un guard JWT o de
-permisos declarado en sus controladores; sí están sujetos al limitador global.
-El endpoint de sellado además declara un límite específico. Si cambia ese
-comportamiento, actualiza también esta tabla.
+El inicio y sellado de recorridos requieren JWT y el permiso
+`recorridos:propios` (roles `USUARIO` y `ADMIN`). El endpoint de sellado también
+está sujeto a un límite específico de solicitudes.
+
+Los filtros `desde` y `hasta` de estadísticas son instantes ISO 8601 con zona
+horaria explícita (`Z` o un desplazamiento como `-04:00`). Ambos extremos son
+inclusivos y se comparan como instantes; se recomienda enviar UTC, por ejemplo
+`desde=2026-01-01T00:00:00.000Z`.
+
+Eliminar un lugar devuelve `400 Referencia inválida` si el lugar tiene paradas
+de rutas o sellos asociados. Esos registros históricos se conservan; el
+administrador debe retirar primero la referencia de la ruta cuando corresponda.
+Las valoraciones, sucursales y asociaciones con recompensas se eliminan en
+cascada cuando no existe una referencia restrictiva.
 
 ### Ejemplos
 
@@ -157,6 +167,32 @@ Content-Type: application/json
 Cada usuario tiene una valoración por lugar; volver a enviar la solicitud
 actualiza su puntuación. Las consultas de lugares incluyen `promedioValoracion`
 y `cantidadValoraciones`; sin valoraciones, esos campos son `null` y `0`.
+
+## Guion de demostración
+
+Usa las cuentas locales indicadas arriba y conserva los JWT por rol. La tabla de
+endpoints muestra los permisos requeridos; `LOCAL` no puede iniciar recorridos
+y `USUARIO` no puede canjear recompensas de establecimientos.
+
+1. Inicia sesión como `ADMIN`; crea los lugares y una ruta con varias paradas
+   mediante `POST /lugares`, `POST /rutas` y `PUT /rutas/{id}/paradas`, y asigna
+   una recompensa con `POST /rutas/{id}/recompensa`.
+2. Inicia sesión como `USUARIO`; comienza el recorrido con
+   `POST /rutas/{rutaId}/recorridos`.
+3. Envía a `POST /recorridos/{id}/sellos` una parada que no sea la siguiente:
+   se espera `409` y el recorrido debe permanecer sin ese sello.
+4. Registra las paradas en el orden definido. Al registrar la última, el
+   recorrido queda completado y se genera una recompensa con fecha de
+   vencimiento.
+5. Consulta `GET /recompensas/me` y canjea como `LOCAL` mediante
+   `PATCH /recompensas/{id}/entregar`, usando `sucursalId` si corresponde.
+   Repite con una recompensa ya canjeada o vencida: se espera `409`.
+6. Comprueba que el mismo `LOCAL` solo canjea recompensas asociadas a su
+   establecimiento. Consulta las estadísticas como `ADMIN` en
+   `GET /lugares/estadisticas` y como `LOCAL` en
+   `GET /locales/me/estadisticas`; cada uno solo accede al alcance autorizado.
+
+Los recorridos y canjes requieren un JWT en todos los pasos protegidos.
 
 ## Arquitectura del proyecto
 
@@ -202,6 +238,17 @@ npm exec -- prisma studio
 ```
 
 Se abre normalmente en `http://localhost:5555`.
+
+## Verificación
+
+Las pruebas unitarias no requieren una base de datos. Ejecuta las pruebas,
+el lint y el build con:
+
+```powershell
+npm test
+npm run lint
+npm run build
+```
 
 ## Migraciones en producción
 

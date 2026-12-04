@@ -70,55 +70,57 @@ export class RecompensasService {
       select: typeof recompensaPropiaSelect;
     }>
   > {
-    const usuario = await this.prisma.usuario.findUnique({
-      where: { id: usuarioId },
-      select: { rol: { select: { nombre: true } } },
-    });
-    if (!usuario) {
-      throw new NotFoundException('Recompensa no encontrada');
-    }
+    return this.prisma.$transaction(async (tx) => {
+      const usuario = await tx.usuario.findUnique({
+        where: { id: usuarioId },
+        select: { rol: { select: { nombre: true } } },
+      });
+      if (!usuario) {
+        throw new NotFoundException('Recompensa no encontrada');
+      }
 
-    const esAdmin = usuario.rol.nombre === 'ADMIN';
-    const recompensa = await this.prisma.recompensaOtorgada.findFirst({
-      where: {
-        id,
-        ...(esAdmin
-          ? {}
-          : {
-              recompensa: {
-                lugares: {
-                  some: {
-                    lugar: {
-                      propietarioId: usuarioId,
-                      ...(sucursalId
-                        ? {
-                            sucursales: {
-                              some: { id: sucursalId, activa: true },
-                            },
-                          }
-                        : { sucursales: { some: { activa: true } } }),
+      const esAdmin = usuario.rol.nombre === 'ADMIN';
+      const recompensa = await tx.recompensaOtorgada.findFirst({
+        where: {
+          id,
+          ...(esAdmin
+            ? {}
+            : {
+                recompensa: {
+                  lugares: {
+                    some: {
+                      lugar: {
+                        propietarioId: usuarioId,
+                        ...(sucursalId
+                          ? {
+                              sucursales: {
+                                some: { id: sucursalId, activa: true },
+                              },
+                            }
+                          : { sucursales: { some: { activa: true } } }),
+                      },
                     },
                   },
                 },
-              },
-            }),
-      },
-      select: {
-        id: true,
-        canjeada: true,
-        fechaVencimiento: true,
-        recompensa: {
-          select: {
-            lugares: {
-              select: {
-                lugar: {
-                  select: {
-                    sucursales: {
-                      where: {
-                        activa: true,
-                        ...(sucursalId ? { id: sucursalId } : {}),
+              }),
+        },
+        select: {
+          id: true,
+          canjeada: true,
+          fechaVencimiento: true,
+          recompensa: {
+            select: {
+              lugares: {
+                select: {
+                  lugar: {
+                    select: {
+                      sucursales: {
+                        where: {
+                          activa: true,
+                          ...(sucursalId ? { id: sucursalId } : {}),
+                        },
+                        select: { id: true },
                       },
-                      select: { id: true },
                     },
                   },
                 },
@@ -126,52 +128,53 @@ export class RecompensasService {
             },
           },
         },
-      },
-    });
-    if (!recompensa) {
-      throw new NotFoundException('Recompensa no encontrada');
-    }
-    if (recompensa.canjeada) {
-      throw new ConflictException('La recompensa ya fue canjeada');
-    }
-    const sucursales = recompensa.recompensa.lugares.flatMap(
-      ({ lugar }) => lugar.sucursales,
-    );
-    if (
-      sucursalId &&
-      !sucursales.some(({ id: idSucursal }) => idSucursal === sucursalId)
-    ) {
-      throw new BadRequestException(
-        'La sucursal no está activa o no puede canjear esta recompensa',
+      });
+      if (!recompensa) {
+        throw new NotFoundException('Recompensa no encontrada');
+      }
+      if (recompensa.canjeada) {
+        throw new ConflictException('La recompensa ya fue canjeada');
+      }
+      const sucursales = recompensa.recompensa.lugares.flatMap(
+        ({ lugar }) => lugar.sucursales,
       );
-    }
-    if (!esAdmin && !sucursalId && sucursales.length > 1) {
-      throw new BadRequestException(
-        'Debes seleccionar la sucursal donde canjear la recompensa',
-      );
-    }
-    const sucursalCanje = sucursalId
-      ? sucursalId
-      : !esAdmin && sucursales.length === 1
-        ? sucursales[0].id
-        : null;
+      if (
+        sucursalId &&
+        !sucursales.some(({ id: idSucursal }) => idSucursal === sucursalId)
+      ) {
+        throw new BadRequestException(
+          'La sucursal no está activa o no puede canjear esta recompensa',
+        );
+      }
+      if (!esAdmin && !sucursalId && sucursales.length > 1) {
+        throw new BadRequestException(
+          'Debes seleccionar la sucursal donde canjear la recompensa',
+        );
+      }
+      const sucursalCanje = sucursalId
+        ? sucursalId
+        : !esAdmin && sucursales.length === 1
+          ? sucursales[0].id
+          : null;
 
-    const actualizada = await this.prisma.recompensaOtorgada.updateMany({
-      where: { id, canjeada: false, fechaVencimiento: { gt: new Date() } },
-      data: {
-        canjeada: true,
-        fechaCanje: new Date(),
-        sucursalCanjeId: sucursalCanje,
-      },
-    });
-    if (actualizada.count !== 1) {
-      throw new ConflictException(
-        'La recompensa ya fue canjeada o está vencida',
-      );
-    }
-    return this.prisma.recompensaOtorgada.findUniqueOrThrow({
-      where: { id },
-      select: recompensaPropiaSelect,
+      const ahora = new Date();
+      const actualizada = await tx.recompensaOtorgada.updateMany({
+        where: { id, canjeada: false, fechaVencimiento: { gt: ahora } },
+        data: {
+          canjeada: true,
+          fechaCanje: ahora,
+          sucursalCanjeId: sucursalCanje,
+        },
+      });
+      if (actualizada.count !== 1) {
+        throw new ConflictException(
+          'La recompensa ya fue canjeada o está vencida',
+        );
+      }
+      return tx.recompensaOtorgada.findUniqueOrThrow({
+        where: { id },
+        select: recompensaPropiaSelect,
+      });
     });
   }
 }
