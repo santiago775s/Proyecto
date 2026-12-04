@@ -18,6 +18,8 @@
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
+    "pretest": "prisma generate",
+    "test": "tsx --test test/*.spec.ts",
     "lint": "oxlint --type-aware src/ prisma/seed.ts prisma.config.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",

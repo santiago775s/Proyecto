@@ -158,7 +158,7 @@ export class LugaresController {
   @ApiOperation({
     summary: 'Eliminar un lugar',
     description:
-      'Acceso: solo ADMIN autenticado. Elimina el lugar identificado.',
+      'Acceso: solo ADMIN autenticado. El lugar no puede eliminarse si tiene paradas de rutas o sellos asociados; la API responde 400 en ese caso.',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiOkResponse({ description: 'Lugar eliminado' })
